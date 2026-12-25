@@ -145,6 +145,7 @@ html,body{overflow:hidden;touch-action:none;overscroll-behavior:none}
 .opts section>button{display:block;width:100%;margin:8px 0;padding:12px;border:0;border-radius:10px;background:#f5b21f;color:#1b1712;font:800 15px system-ui}.opts p{font:13px system-ui;color:#cfe4ff}
 .title>.get,.title button.get{position:absolute;top:10px;right:10px;left:auto;width:auto;height:auto;z-index:1;padding:11px 18px;border:2px solid #ffe08a;border-radius:24px;background:linear-gradient(#3fae55,#23763a);color:#fff;font:800 15px system-ui;box-shadow:0 4px 12px #0009}
 .lobby{position:fixed}
+.netbar{position:fixed;left:50%;top:62px;transform:translateX(-50%);z-index:90;max-width:90%;padding:8px 14px;border-radius:10px;background:#8e1f1f;color:#fff;font:700 13px system-ui;text-align:center;pointer-events:none}
 </style></head><style>
 .md-root .md-end{background:linear-gradient(#2a2119f7,#14100df7);box-shadow:0 0 0 100vmax #0009,inset 0 0 0 2px #0008,0 12px 40px #000c;padding:10px 18px 14px}
 .md-root .md-end img{display:block;margin:0 auto;max-width:70%;max-height:calc(var(--h)*.22)}
@@ -886,9 +887,12 @@ const hb=document.createElement('button');hb.className='home';hb.textContent='ðŸ
 if(window.ResizeObserver){const ro=new ResizeObserver(()=>fit());document.querySelectorAll('.md-sys,.md-info,.md-build').forEach(e=>ro.observe(e));}
 let last=performance.now();
 requestAnimationFrame(function frame(now){
+  requestAnimationFrame(frame);
+  try{
   const cv=Game2.getCanvas();
   if(cv){for(let i=!(window.Net&&Net.on)&&(onTitle||asking||window.setting||window.turned)?0:(window.Net&&Net.on)?Math.max(1,Game2.speed()*(window.fast||1)):Game2.speed()*(window.fast||1);i>0;i--)Game2.update(now-last,now);Game2.render(cv.getContext('2d'),{scale:1});}
-  last=now;requestAnimationFrame(frame);
+  last=now;
+  }catch(e){last=now;console.error(e);if(window.Net&&Net.on)Net.problem('Game error: '+e.message);}
 });
 </script>
 <script>
@@ -905,9 +909,15 @@ window.Net=(()=>{
     if(!firebase.apps.length)firebase.initializeApp(window.FIREBASE_CONFIG);
     uid=(await firebase.auth().signInAnonymously()).user.uid;db=firebase.database();
   }
-  const listen=(ref,ev,fn)=>{ref.on(ev,fn);offs.push(()=>ref.off(ev,fn));};
+  let busy=false,got=0,bar=null;
+  function problem(m){
+    if(!m){if(bar){bar.remove();bar=null;}return;}
+    if(!bar){bar=document.createElement('div');bar.className='netbar';document.body.appendChild(bar);}
+    if(bar.textContent!==m)bar.textContent=m;
+  }
+  const listen=(ref,ev,fn)=>{ref.on(ev,fn,e=>problem('Firebase refused access: '+e.message));offs.push(()=>ref.off(ev,fn));};
   function leave(){
-    offs.forEach(f=>f());offs=[];
+    offs.forEach(f=>f());offs=[];busy=false;problem('');
     if(room){const r=role==='host'?room:room.child('seats/'+uid);r.onDisconnect().cancel();r.remove();}
     role=room=pending=null;inbox=[];box.hidden=true;
   }
@@ -932,7 +942,7 @@ window.Net=(()=>{
       listen(r.child('host'),'value',s=>{if(!s.val()){const c=Game2.getCanvas();room=null;leave();say('<h3>The host left the game</h3>');}});
       listen(r.child('meta'),'value',s=>{const m=s.val();if(!m||info.started)return;seat=m.order.indexOf(uid);if(seat<0)return fail(new Error('The game started without you.'));
         info.started=true;Game2.start({playerCount:m.order.length,level:m.level,economyMode:'shared_scaled'});Core.S.active=seat;enter();
-        listen(r.child('state'),'value',s=>{if(s.val())pending=s.val();});});
+        got=Date.now();listen(r.child('state'),'value',s=>{if(s.val())pending=s.val();});});
     }catch(e){fail(e);}
   }
   function enter(){box.hidden=true;Core.S.root.classList.remove('coop');window.enterGame();}
@@ -944,9 +954,9 @@ window.Net=(()=>{
   }
   function pack(S){
     const towers=S.towers.map(t=>({...t,shotAt:S.now-t.shotAt,beams:(t.beams||[]).map(c=>({x:c.x,y:c.y}))}));
-    return JSON.stringify({towers,creeps:S.creeps,shots:S.shots,fx:S.fx,boom:(S.boom||[]).map(b=>({...b,at:S.now-b.at})),corpses:(S.corpses||[]).map(b=>({...b,at:S.now-b.at})),arcs:(S.arcs||[]).map(b=>({...b,at:S.now-b.at})),
+    return JSON.stringify({towers,creeps:S.creeps,shots:S.shots,fx:[],boom:(S.boom||[]).map(b=>({...b,at:S.now-b.at})),corpses:(S.corpses||[]).map(b=>({...b,at:S.now-b.at})),arcs:(S.arcs||[]).map(b=>({...b,at:S.now-b.at})),
       players:S.players.map(p=>({...p,jobs:p.jobs.map(j=>S.towers.indexOf(j))})),
-      g:{lives:S.lives,wave:S.wave,queue:S.queue,prep:S.prep,paused:S.paused,over:S.over,toast:S.toast,flash:S.flash,boss:S.boss,speed:S.speed},bossAgo:S.now-S.bossAt});
+      g:{now2:0,lives:S.lives,wave:S.wave,queue:S.queue,prep:S.prep,paused:S.paused,over:S.over,toast:S.toast,flash:S.flash,boss:S.boss,speed:S.speed},bossAgo:S.now-S.bossAt},(k,v)=>typeof v==='number'?Math.round(v*100)/100:v);
   }
   function unpack(S,d){
     const sel=S.sel&&[S.sel.x,S.sel.y],before=S.towers.map(t=>t.x+':'+t.y).join();
@@ -961,20 +971,25 @@ window.Net=(()=>{
     if(!role||!info.started)return false;
     S.active=seat;
     if(role==='host'){S.actions=S.actions.filter(a=>a.type!=='player').concat(inbox.splice(0));
-      if(S.now-sent>125){sent=S.now;room.child('state').set(pack(S));}return false;}
+      if(!busy&&Date.now()-sent>180){busy=true;sent=Date.now();const at=room;
+        at.child('state').set(pack(S)).then(()=>{if(room===at){busy=false;problem('');}},e=>{if(room===at){busy=false;problem('Cannot send the game: '+e.message);}});
+      }
+      if(busy&&Date.now()-sent>4000)problem('Your connection is slow: friends are not getting updates.');
+      return false;}
     for(const a of S.actions.splice(0)){
       if(a.type==='mute')S.mute=!S.mute;else if(a.type==='view')S.v=S.v<1?1:.69;
-      else if(SHARED.includes(a.type))room.child('actions').push({u:uid,a,sel:S.sel?[S.sel.x,S.sel.y]:null});
+      else if(SHARED.includes(a.type))room.child('actions').push({u:uid,a,sel:S.sel?[S.sel.x,S.sel.y]:null})?.catch?.(e=>problem('Your move was not sent: '+e.message));
       else if(a.type!=='player')S.toast={m:'Only the host can do that',t:2200,bad:1};
     }
-    if(pending){unpack(S,JSON.parse(pending));pending=null;}
+    if(Date.now()-got>4000)problem('No updates from the host. The host must keep the game open on screen.');
+    if(pending){const d=pending;pending=null;got=Date.now();problem('');unpack(S,JSON.parse(d));}
     else if(!S.paused&&!S.over){const dt=ms*(S.speed||1)/1000;S.toast.t-=ms;
       for(const c of S.creeps){const n=Math.hypot(c.vx,c.vy);if(n&&!(c.act>0)){const v=c.spd*(c.slow>0?.5:1)*dt/n;c.x+=c.vx*v;c.y+=c.vy*v;}}
       for(const s of S.shots){s.x+=s.vx*dt;s.y+=s.vy*dt;s.age+=dt*1000;}}
     return true;
   }
   box.onclick=e=>{const x=e.target.dataset.x;if(x==='start')start().catch(fail);if(x==='back'){leave();window.goHome();}};
-  return {host,join,leave,tick,get on(){return !!(role&&info.started);}};
+  return {host,join,leave,tick,problem,get on(){return !!(role&&info.started);}};
 })();
 </script>
 <script>
